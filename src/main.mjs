@@ -79,7 +79,7 @@ async function start() {
   const release = await gh.latestRunnerUrl();
   log(`actions/runner ${release.version}`);
   const template = readFileSync(join(here, "bootstrap.sh"), "utf8");
-  const onstart = packOnstart(renderBootstrap(template, { RUNNER_URL: release.url, MAX_SECS: maxSecs }));
+  const onstart = packOnstart(renderBootstrap(template, { RUNNER_URL: release.url, RUNNER_SIZE: release.size, MAX_SECS: maxSecs }));
 
   const triedMachines = new Set();
   const t0 = Date.now();

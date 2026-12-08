@@ -71,7 +71,7 @@ export function github(token, repo) {
       const b = await call(`${GH}/repos/actions/runner/releases/latest`, { headers: h }, "github runner release");
       const a = (b.assets || []).find((x) => /^actions-runner-linux-x64-[\d.]+\.tar\.gz$/.test(x.name));
       if (!a) throw new Error("no linux-x64 asset in the latest actions/runner release");
-      return { version: b.tag_name, url: a.browser_download_url };
+      return { version: b.tag_name, url: a.browser_download_url, size: a.size };
     },
   };
 }

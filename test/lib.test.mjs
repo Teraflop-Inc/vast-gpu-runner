@@ -53,7 +53,7 @@ test("runner and instance labels round-trip", () => {
 
 test("bootstrap renders, fits Vast's onstart limit, and is valid bash", () => {
   const tpl = readFileSync(new URL("../src/bootstrap.sh", import.meta.url), "utf8");
-  const script = renderBootstrap(tpl, { RUNNER_URL: "https://example.com/r.tar.gz", MAX_SECS: 14400 });
+  const script = renderBootstrap(tpl, { RUNNER_URL: "https://example.com/r.tar.gz", RUNNER_SIZE: 228071396, MAX_SECS: 14400 });
   assert.ok(!/__[A-Z_]+__/.test(script), "no placeholder left");
   execFileSync("bash", ["-n"], { input: script });
   const packed = packOnstart(script);

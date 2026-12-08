@@ -19,11 +19,26 @@ vgr_main() {
   (sleep __MAX_SECS__; self_destroy "max runtime __MAX_SECS__s reached") &
 
   mkdir -p /opt/actions-runner && cd /opt/actions-runner || { self_destroy "no runner dir"; exit 1; }
+  # One stream from GitHub's release CDN ran at 1 to 3 MB/s on a 1 Gbps host, so fetch 8 ranges at once.
+  fetch_parallel() {
+    local n=8 size=__RUNNER_SIZE__ part i s e pids=()
+    part=$(( (size + n - 1) / n ))
+    for i in $(seq 0 $((n - 1))); do
+      s=$((i * part)); e=$((s + part - 1)); [ $e -ge $size ] && e=$((size - 1))
+      curl -fsSL --retry 5 --speed-limit 50000 --speed-time 60 -r $s-$e -o /tmp/vgr.part.$i "__RUNNER_URL__" &
+      pids+=($!)
+    done
+    for i in "${pids[@]}"; do wait "$i" || return 1; done
+    [ "$(cat /tmp/vgr.part.* | wc -c)" -eq "$size" ] || return 1
+    for i in $(seq 0 $((n - 1))); do cat /tmp/vgr.part.$i; done | tar xz
+  }
   log "downloading runner"
-  for i in 1 2 3; do
-    curl -fsSL --retry 3 --speed-limit 100000 --speed-time 60 "__RUNNER_URL__" | tar xz && break
-    log "download failed, try $i"; sleep 5
-  done
+  if ! fetch_parallel; then
+    log "parallel download failed, using one stream"
+    curl -fsSL --retry 5 --speed-limit 50000 --speed-time 60 "__RUNNER_URL__" | tar xz
+  fi
+  rm -f /tmp/vgr.part.*
+  log "runner unpacked"
   [ -x ./run.sh ] || { self_destroy "runner download failed"; exit 1; }
 
   # The runner's .NET needs ICU; slim images lack it, and invariant mode avoids an apt install.
