@@ -1,0 +1,98 @@
+name: Vast GPU runner
+description: Rent one Vast.ai GPU as a single-job GitHub Actions runner, then destroy it.
+author: Teraflop
+branding:
+  icon: cpu
+  color: blue
+
+inputs:
+  mode:
+    description: "start, stop, or janitor."
+    required: true
+  vast-api-key:
+    description: Vast.ai API key. Stays on the GitHub-hosted runner; never sent to the rented box.
+    required: true
+  github-token:
+    description: >
+      Token with admin on the repo, to create and delete the runner. Fine-grained PAT with
+      "Administration: write", or a classic PAT with "repo". GITHUB_TOKEN cannot do this.
+      Needed by start and stop, and by janitor to remove leftover runners.
+    required: false
+  # start
+  gpu-name:
+    description: 'Comma-separated Vast GPU names, e.g. "RTX 4090,RTX 3090". Empty means any.'
+    default: ""
+  num-gpus:
+    description: GPUs per box.
+    default: "1"
+  min-vram-gb:
+    description: Minimum VRAM per GPU, in GB.
+    default: "16"
+  min-reliability:
+    description: Minimum host reliability score, 0 to 1.
+    default: "0.98"
+  verified:
+    description: Only rent verified hosts.
+    default: "true"
+  max-price:
+    description: Highest total $/hour to accept. Empty means no cap; the cheapest match is rented.
+    default: ""
+  min-inet-down-mbps:
+    description: Minimum host download speed. The image and runner are pulled at boot.
+    default: "500"
+  exclude-countries:
+    description: >
+      Comma-separated country codes to skip. CN by default because GitHub is often
+      slow or unreachable from mainland China.
+    default: "CN"
+  image:
+    description: Docker image for the box. The Vast PyTorch image is cached on many hosts.
+    default: "vastai/pytorch:@vastai-automatic-tag"
+  disk-gb:
+    description: Container disk, in GB.
+    default: "40"
+  runner-labels:
+    description: Extra comma-separated runner labels, besides the unique one.
+    default: ""
+  startup-timeout-minutes:
+    description: How long one box gets to bring the runner online before the next offer is tried.
+    default: "12"
+  attempts:
+    description: How many offers to try before giving up.
+    default: "3"
+  max-runtime-minutes:
+    description: Backstop. The box destroys itself after this long, whatever happens.
+    default: "240"
+  allow-fork-prs:
+    description: >
+      Rent a GPU for pull requests from forks. Off by default: fork code would run on a box
+      you pay for, with a runner registered to your repo. Turn on only with approval gates.
+    default: "false"
+  # stop
+  label:
+    description: The label output by start. Used by stop.
+    default: ""
+  # janitor
+  max-age-minutes:
+    description: Janitor destroys runner boxes older than this.
+    default: "240"
+  janitor-scope:
+    description: "repo (only this repo's boxes) or account (every gha: box on the Vast account)."
+    default: "repo"
+  dry-run:
+    description: Janitor lists what it would destroy and destroys nothing.
+    default: "false"
+
+outputs:
+  label:
+    description: Unique runner label. Use it as runs-on for the GPU job, and pass it to stop.
+  instance-id:
+    description: Vast instance id.
+  gpu-name:
+    description: GPU model rented.
+  price-per-hour:
+    description: Total $/hour of the rented box.
+
+runs:
+  using: node24
+  main: src/main.mjs

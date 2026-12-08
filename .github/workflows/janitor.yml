@@ -1,0 +1,25 @@
+name: Vast runner janitor
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      max-age-minutes:
+        default: "240"
+      dry-run:
+        type: boolean
+        default: true
+
+jobs:
+  janitor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./
+        with:
+          mode: janitor
+          vast-api-key: ${{ secrets.VAST_API_KEY }}
+          github-token: ${{ secrets.RUNNER_ADMIN_TOKEN }}
+          max-age-minutes: ${{ inputs.max-age-minutes || '240' }}
+          dry-run: ${{ inputs.dry-run || 'false' }}

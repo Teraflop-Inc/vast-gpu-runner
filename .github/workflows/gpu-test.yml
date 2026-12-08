@@ -1,0 +1,63 @@
+name: GPU test on Vast
+
+on:
+  workflow_dispatch:
+    inputs:
+      gpu-name:
+        description: Vast GPU names, comma-separated (empty = any card with 16 GB+)
+        default: "RTX 4090,RTX 3090,RTX 4080,RTX A4000,RTX A5000,L4"
+      force-failure:
+        description: Fail the GPU job on purpose, to prove cleanup
+        type: boolean
+        default: false
+
+concurrency:
+  group: gpu-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  start-runner:
+    runs-on: ubuntu-latest
+    outputs:
+      label: ${{ steps.vast.outputs.label }}
+      instance-id: ${{ steps.vast.outputs.instance-id }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: vast
+        uses: ./
+        with:
+          mode: start
+          vast-api-key: ${{ secrets.VAST_API_KEY }}
+          github-token: ${{ secrets.RUNNER_ADMIN_TOKEN }}
+          gpu-name: ${{ inputs.gpu-name }}
+          min-vram-gb: 16
+
+  gpu-test:
+    needs: start-runner
+    runs-on: ${{ needs.start-runner.outputs.label }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: nvidia-smi
+      - name: PyTorch CUDA test
+        run: |
+          PY=/venv/main/bin/python; [ -x "$PY" ] || PY=python3
+          "$PY" examples/gpu_smoke.py
+      - name: Forced failure
+        if: ${{ inputs.force-failure }}
+        run: |
+          echo "failing on purpose to prove the box is still destroyed"
+          exit 1
+
+  stop-runner:
+    needs: [start-runner, gpu-test]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./
+        with:
+          mode: stop
+          vast-api-key: ${{ secrets.VAST_API_KEY }}
+          github-token: ${{ secrets.RUNNER_ADMIN_TOKEN }}
+          label: ${{ needs.start-runner.outputs.label }}
