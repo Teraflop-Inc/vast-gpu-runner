@@ -173,7 +173,7 @@ async function stop() {
     if (i === 11) throw new Error(`Instances still listed after destroy: ${left.map((x) => x.id).join(", ")}`);
     await sleep(5000);
   }
-  if (!found.length) log("No instance found for this label; nothing to destroy.");
+  if (!found.length) log("No instance with this label is left (the box destroys itself when its job ends).");
   const total = found.reduce((s, f) => s + costOf(f).dollars, 0);
   summary(`### Vast GPU runner stopped\n\nDestroyed: ${found.map((f) => `${f.id} (${f.gpu_name})`).join(", ") || "none"}. Estimated rental: $${total.toFixed(4)}.\n`);
 }

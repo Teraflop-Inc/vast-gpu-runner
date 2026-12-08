@@ -10,6 +10,10 @@ on:
         description: Fail the GPU job on purpose, to prove cleanup
         type: boolean
         default: false
+      skip-gpu-job:
+        description: Skip the GPU job, so only the stop step can destroy the box (tests stop)
+        type: boolean
+        default: false
 
 concurrency:
   group: gpu-${{ github.ref }}
@@ -34,6 +38,7 @@ jobs:
 
   gpu-test:
     needs: start-runner
+    if: ${{ !inputs.skip-gpu-job }}
     runs-on: ${{ needs.start-runner.outputs.label }}
     timeout-minutes: 30
     steps:

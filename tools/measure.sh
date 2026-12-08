@@ -14,3 +14,13 @@ while IFS=$'\t' read -r name concl started done; do
   printf '%-14s %-9s start +%4ss  end +%4ss\n' "$name" "$concl" "$s" "$e"
 done
 gh run view "$run" -R "$repo" --log 2>/dev/null | grep -E "Destroying instance|Verified:|Runner online after|Attempt [0-9]" | sed -E 's/^[^\t]*\t[^\t]*\t[^ ]+ //' || true
+# Vast's own billed charges for this run's boxes (GPU, disk, bandwidth). Needs VAST_API_KEY.
+if [ -n "${VAST_API_KEY:-}" ]; then
+  now=$(date +%s)
+  curl -s -G -H "Authorization: Bearer $VAST_API_KEY" "https://console.vast.ai/api/v0/charges/" \
+    --data-urlencode "select_filters={\"day\":{\"gte\":$((now-3*86400)),\"lte\":$((now+3600))}}" \
+    --data-urlencode 'limit=100' |
+    jq -r --arg p "gha:$repo:$run:" '[.results[] | select((.metadata.label // "") | startswith($p))] |
+      (.[] | "billed \(.source) \(.metadata.label): $\(.amount) (\([.items[] | select(.amount > 0) | "\(.type) \(.description) $\(.amount)"] | join("; ")))"),
+      "billed total: $\(map(.amount) | add // 0)"'
+fi
