@@ -106,7 +106,7 @@ To see what matches before you run, use the CLI:
 vastai search offers 'gpu_name in ["RTX 4090","RTX 3090"] gpu_ram>=24 reliability>0.98 verified=true rentable=true' -o dph_total
 ```
 
-If an instance does not bring the runner online in time (default 12 minutes), the action destroys it and tries the next offer, up to 3 times.
+If an instance does not bring the runner online in time (default 10 minutes), the action destroys it and tries the next offer, up to 3 times.
 
 ## Cleaning up leaked instances
 

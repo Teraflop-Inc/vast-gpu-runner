@@ -66,7 +66,7 @@ async function start() {
   };
   const excluded = new Set(list(input("exclude-countries", "CN")).map((c) => c.toUpperCase()));
   const attempts = Number(input("attempts", "3"));
-  const startupMs = Number(input("startup-timeout-minutes", "12")) * 60_000;
+  const startupMs = Number(input("startup-timeout-minutes", "10")) * 60_000;
   const maxSecs = Number(input("max-runtime-minutes", "240")) * 60;
   const image = input("image", "vastai/pytorch:@vastai-automatic-tag");
 
@@ -140,12 +140,15 @@ async function waitOnline(vast, gh, labels, instanceId, timeoutMs) {
   let last = "";
   while (Date.now() < deadline) {
     await sleep(10_000);
-    const [inst] = await vast.list(labels.instance).then((l) => l.filter((i) => i.id === instanceId)).catch(() => []);
+    const listed = await vast.list(labels.instance).catch(() => null);
+    const inst = listed?.find((i) => i.id === instanceId);
     const runner = (await gh.runners(labels.runner).catch(() => [])).find((r) => r.name === labels.runner);
     const state = `instance=${inst?.actual_status ?? "pending"} runner=${runner?.status ?? "not registered"}${inst?.status_msg ? ` (${String(inst.status_msg).slice(0, 80)})` : ""}`;
     if (state !== last) { log(`  ${state}`); last = state; }
     if (runner && (runner.status === "online" || runner.busy)) return true;
     if (inst && FATAL_STATES.has(inst.actual_status)) { log(`  instance went ${inst.actual_status}`); return false; }
+    // The bootstrap destroys its own box when it cannot reach GitHub or fetch the runner.
+    if (listed && !inst) { log("  instance is gone (it destroyed itself; see its log for why)"); return false; }
   }
   log(`  timed out after ${timeoutMs / 60000} min`);
   return false;

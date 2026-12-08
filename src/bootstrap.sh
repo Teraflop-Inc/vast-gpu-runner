@@ -11,12 +11,23 @@ vgr_main() {
   # CONTAINER_API_KEY is Vast's per-instance key; it can only act on this instance.
   self_destroy() {
     log "destroying instance $VGR_ID ($1)"
-    curl -sS -m 30 -X DELETE -H "Authorization: Bearer $VGR_KEY" \
-      "https://console.vast.ai/api/v0/instances/$VGR_ID/" || true
+    for _ in 1 2 3 4 5 6; do
+      curl -fsS -m 30 -X DELETE -H "Authorization: Bearer $VGR_KEY" \
+        "https://console.vast.ai/api/v0/instances/$VGR_ID/" && return
+      sleep 10
+    done
   }
   [ -z "$VGR_KEY" ] && log "WARNING: no CONTAINER_API_KEY, the box cannot destroy itself"
 
   (sleep __MAX_SECS__; self_destroy "max runtime __MAX_SECS__s reached") &
+
+  # Seen on a Vast host: for the first seconds after onstart, every TLS connect failed (curl 35).
+  for i in $(seq 1 36); do
+    curl -fsS -m 10 -o /dev/null https://api.github.com/zen && break
+    [ "$i" = 36 ] && { self_destroy "no route to GitHub after 3 min"; exit 1; }
+    sleep 5
+  done
+  log "network up"
 
   mkdir -p /opt/actions-runner && cd /opt/actions-runner || { self_destroy "no runner dir"; exit 1; }
   # One stream from GitHub's release CDN ran at 1 to 3 MB/s on a 1 Gbps host, so fetch 8 ranges at once.
@@ -34,13 +45,15 @@ vgr_main() {
     for i in $(seq 0 $((n - 1))); do cat /tmp/vgr.part.$i; done | tar xz
   }
   log "downloading runner"
+  local ok=1
   if ! fetch_parallel; then
     log "parallel download failed, using one stream"
-    curl -fsSL --retry 5 --speed-limit 50000 --speed-time 60 "__RUNNER_URL__" | tar xz
+    rm -rf /opt/actions-runner/*
+    curl -fsSL --retry 5 --speed-limit 50000 --speed-time 60 "__RUNNER_URL__" | tar xz || ok=0
   fi
   rm -f /tmp/vgr.part.*
+  [ "$ok" = 1 ] && [ -x ./run.sh ] || { self_destroy "runner download failed"; exit 1; }
   log "runner unpacked"
-  [ -x ./run.sh ] || { self_destroy "runner download failed"; exit 1; }
 
   # The runner's .NET needs ICU; slim images lack it, and invariant mode avoids an apt install.
   ldconfig -p 2>/dev/null | grep -q libicu || export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
