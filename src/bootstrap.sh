@@ -25,11 +25,12 @@ vgr_main() {
     part=$(( (size + n - 1) / n ))
     for i in $(seq 0 $((n - 1))); do
       s=$((i * part)); e=$((s + part - 1)); [ $e -ge $size ] && e=$((size - 1))
-      curl -fsSL --retry 5 --speed-limit 50000 --speed-time 60 -r $s-$e -o /tmp/vgr.part.$i "__RUNNER_URL__" &
+      curl -fsSL -S --retry 5 --speed-limit 50000 --speed-time 60 -r $s-$e -o /tmp/vgr.part.$i "__RUNNER_URL__" &
       pids+=($!)
     done
-    for i in "${pids[@]}"; do wait "$i" || return 1; done
-    [ "$(cat /tmp/vgr.part.* | wc -c)" -eq "$size" ] || return 1
+    for i in "${pids[@]}"; do wait "$i" || { log "range fetch exited $?"; return 1; }; done
+    local got; got=$(cat /tmp/vgr.part.* | wc -c)
+    [ "$got" -eq "$size" ] || { log "got $got bytes, want $size"; return 1; }
     for i in $(seq 0 $((n - 1))); do cat /tmp/vgr.part.$i; done | tar xz
   }
   log "downloading runner"
