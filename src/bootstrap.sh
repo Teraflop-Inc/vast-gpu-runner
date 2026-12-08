@@ -21,7 +21,7 @@ vgr_main() {
   mkdir -p /opt/actions-runner && cd /opt/actions-runner || { self_destroy "no runner dir"; exit 1; }
   log "downloading runner"
   for i in 1 2 3; do
-    curl -fsSL -m 300 "__RUNNER_URL__" | tar xz && break
+    curl -fsSL --retry 3 --speed-limit 100000 --speed-time 60 "__RUNNER_URL__" | tar xz && break
     log "download failed, try $i"; sleep 5
   done
   [ -x ./run.sh ] || { self_destroy "runner download failed"; exit 1; }
