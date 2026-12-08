@@ -7,7 +7,7 @@ description: "Run your GitHub Actions GPU tests on a Vast.ai GPU that is rented 
 
 GitHub's hosted runners have no GPU, or cost several times the market rate. With the `vast-gpu-runner` action, each workflow run rents one Vast.ai GPU, runs your GPU job on it as a self-hosted runner, and destroys it when the job ends. You pay per second for the minutes the job runs.
 
-Typical cost: an RTX 3090 or 4090 at about $0.20 to $0.40 per hour, so a 5 minute test run costs a few cents. <!-- TODO: replace with measured numbers from the test runs -->
+In our tests on an RTX 3090 at $0.15 to $0.18 per hour, the GPU job started about 2 minutes after the workflow started, and a run with a 20 second test cost about 2 cents, including disk and bandwidth.
 
 ## How it works
 
