@@ -1,4 +1,4 @@
-# Research: ephemeral GitHub Actions GPU runner on Vast (CWORK-1342)
+# Research: ephemeral GitHub Actions GPU runner on Vast
 
 Read on 2026-12-08. "Opened" means I read the page in this session. "Search result" means I only saw a search summary.
 
