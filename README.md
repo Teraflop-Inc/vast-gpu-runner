@@ -2,7 +2,7 @@
 
 A GitHub Action that rents one [Vast.ai](https://vast.ai) GPU, registers it as a single-job GitHub Actions runner, runs your GPU job on it, and destroys it.
 
-Real-GPU CI for cents a run, with no runner to keep alive.
+Real-GPU CI with no runner to keep alive.
 
 ## How it works
 
@@ -19,7 +19,7 @@ Cleanup has four layers, so a box is not left billing:
 | `stop` mode | Always, after the GPU job, including on failure or cancel. |
 | Self-destroy on exit | The JIT runner exits after one job; the box then destroys itself with Vast's per-instance key. |
 | Max runtime | The box destroys itself after `max-runtime-minutes` (default 240), whatever happens. |
-| Janitor | A scheduled workflow destroys `gha:` boxes older than `max-age-minutes`. |
+| Janitor | A scheduled workflow destroys `gha:` boxes older than `max-age-minutes`, and boxes with no start time whose run has completed. |
 
 ## Setup
 
@@ -30,6 +30,9 @@ Cleanup has four layers, so a box is not left billing:
 3. Optional: copy [`.github/workflows/janitor.yml`](.github/workflows/janitor.yml).
 
 ```yaml
+permissions:
+  contents: read
+
 jobs:
   start-runner:
     runs-on: ubuntu-latest
@@ -50,6 +53,8 @@ jobs:
     runs-on: ${{ needs.start-runner.outputs.label }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - run: nvidia-smi
       - run: /venv/main/bin/python -m pytest tests/gpu
 
@@ -88,15 +93,21 @@ Outputs: `label`, `instance-id`, `gpu-name`, `price-per-hour`.
 
 ## Security
 
-**What reaches the rented box:** only the runner's just-in-time config, passed as an environment variable. It can register one runner, once, for this repo, and the runner takes one job. It is not a reusable token.
+**What reaches the rented box:** the runner's just-in-time config, passed as an environment variable when the box is created. It can register one runner, once, for this repo, and that runner takes one job. It is not a reusable token. Then, while the job runs, everything the job has: your code, the job's `GITHUB_TOKEN`, and any secret you pass to the job.
 
-**What never reaches the box:** your Vast API key and your GitHub token. Both stay on GitHub's hosted runner and are masked in logs.
+**What never reaches the box:** your Vast API key and the admin token in `github-token`. Both stay on GitHub's hosted runner and are masked in logs.
 
-**What the box has anyway:** Vast puts a per-instance key (`CONTAINER_API_KEY`) in every container; it acts only on that instance. The bootstrap removes it from the runner's environment, but your job runs as root and could still find it. The worst it allows is stopping or destroying that same box.
+**What the bootstrap hides from the job:** it deletes the config from `/etc/environment`, starts the runner without the config on its command line, and the runner removes it from its own environment before it runs a job. Vast's per-instance key (`CONTAINER_API_KEY`) is also removed from the runner's environment. A job runs as root, so it can still find both in the container's first process; the key's worst use is stopping or destroying that same box.
 
-**Hosts:** a Vast host can see what runs on its machine. Do not put production secrets in a GPU job's environment. Use the box for tests that need a GPU, and keep deploy credentials on GitHub-hosted jobs.
+**What the host can still see:** a Vast host controls the machine, so it can read anything in the container, including the runner config before the runner uses it. A host that does so can start the runner itself and take the job, with the job's `GITHUB_TOKEN` and secrets. So:
 
-**Fork pull requests:** `start` refuses to rent for a pull request from a fork, because the fork's code would run on a box you pay for, on a runner registered to your repo. GitHub does not pass secrets to `pull_request` runs from forks, so those fail anyway; the check matters for `pull_request_target` and `workflow_run`. To allow forks, set `allow-fork-prs: true` and require approval for fork workflows (Settings, Actions, "Require approval for all external contributors"), or run the GPU job behind an environment with required reviewers.
+- Give the GPU job no secrets, and keep deploy credentials on GitHub-hosted jobs.
+- Set `permissions: contents: read` (or less) on the workflow, so the job's `GITHUB_TOKEN` cannot write.
+- Check out with `persist-credentials: false`, so the token is not left in `.git/config` on the host's disk.
+
+**Labels:** the runner gets one label, unique to the run (see Labels). No shared label is added, because a runner with a shared label can be taken by any queued job that asks for that label, including one from another workflow. Do not use `runs-on: self-hosted` alone in a repository that uses this action: if GitHub gives the runner its default labels, such a job could take the box.
+
+**Fork pull requests:** `start` refuses to rent when the run could execute a fork's code. It checks `pull_request`, `pull_request_target`, `pull_request_review` and `pull_request_review_comment` (the pull request's head repository), `workflow_run` (the triggering run's head repository), and `issue_comment` on a pull request (it asks GitHub for the head repository with `github-token`, and refuses if it cannot tell). A missing head repository, as with a deleted fork, counts as a fork. Other events are not checked. This check runs before the Vast key is read, so a fork run fails with `Refusing to rent a GPU`. To allow forks, set `allow-fork-prs: true` and require approval for fork workflows (Settings, Actions, "Require approval for all external contributors"), or run the GPU job behind an environment with required reviewers.
 
 ## Janitor
 
@@ -116,12 +127,17 @@ jobs:
           max-age-minutes: 240
 ```
 
-By default it only touches boxes labeled `gha:<this repo>:`. `janitor-scope: account` widens it to every `gha:` box on the Vast account. `dry-run: true` lists without destroying. With a token, it also deletes offline `vast-*` runners whose box is gone.
+By default it only touches boxes labeled `gha:<this repo>:`. `janitor-scope: account` widens it to every `gha:` box on the Vast account. `dry-run: true` lists without destroying.
+
+- A box older than `max-age-minutes` is destroyed. A box that is already gone counts as destroyed.
+- Vast leaves a box's start time empty until it starts, and a box stuck before that never runs its own self-destroy timer. For such a box, the janitor asks GitHub about the run attempt in its label, and destroys the box once that attempt has completed. If GitHub cannot say (no token, or no access to that repository), the box is left and the run shows a warning.
+- With a token, it also deletes offline `vast-*` runners whose box is gone. Without one, the run shows a warning.
+- If any destroy or delete fails, the janitor still tries the rest, then fails the run and lists what failed.
 
 ## Labels
 
-Each box is labeled `gha:<owner>/<repo>:<run_id>:<run_attempt>:<random>`. The runner label is `vast-<run_id>-<run_attempt>-<random>`, plus `vast-gpu`. You can see every CI box on your Vast account by its `gha:` label.
+Each box is labeled `gha:<owner>/<repo>:<run_id>:<run_attempt>:<random>`. The runner label is `vast-<run_id>-<run_attempt>-<random>`, and the runner has no other label. You can see every CI box on your Vast account by its `gha:` label.
 
 ## Tests
 
-`node --test` runs the unit tests (no network).
+`node --test` runs the unit tests (no network). `test/modes.test.mjs` runs start, stop and janitor against stubbed Vast and GitHub clients.
