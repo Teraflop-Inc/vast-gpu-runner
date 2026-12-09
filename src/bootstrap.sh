@@ -4,8 +4,8 @@
 [ -z "${CONTAINER_API_KEY:-}" ] && [ -f /etc/environment ] && set -a && . /etc/environment && set +a
 export VGR_KEY="${CONTAINER_API_KEY:-}" VGR_ID="${CONTAINER_ID:-}" VGR_JIT="${GHA_JITCONFIG:-}"
 unset GHA_JITCONFIG
-# Keep the runner config out of files a job could read later. Vast also passes it to docker
-# as an env var, so the container's first process and the host still have it.
+# Only keeps the config out of shells that source /etc/environment. It does not hide it from a
+# root job: see the README's Security section for where it can still be read.
 [ -f /etc/environment ] && sed -i '/^GHA_JITCONFIG=/d' /etc/environment
 
 vgr_main() {
@@ -63,8 +63,9 @@ vgr_main() {
   nvidia-smi -L || log "WARNING: nvidia-smi failed"
 
   log "starting runner"
-  # Through ACTIONS_RUNNER_INPUT_JITCONFIG, not --jitconfig: argv is readable in /proc by every
-  # job step, and the listener deletes this variable from its own env before it runs a job.
+  # Through ACTIONS_RUNNER_INPUT_JITCONFIG, not --jitconfig, so it is not in ps output. It is still
+  # in /proc/<pid>/environ of run.sh, and the runner writes it decoded to .runner, .credentials
+  # and .credentials_rsaparams in this directory, all readable by a root job.
   ACTIONS_RUNNER_INPUT_JITCONFIG="$VGR_JIT" RUNNER_ALLOW_RUNASROOT=1 \
     env -u VGR_JIT -u VGR_KEY -u CONTAINER_API_KEY ./run.sh
   log "runner exited with $?"

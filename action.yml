@@ -14,8 +14,10 @@ inputs:
     required: true
   github-token:
     description: >
-      Token with admin on the repo, to create and delete the runner. Fine-grained PAT with
-      "Administration: write", or a classic PAT with "repo". GITHUB_TOKEN cannot do this.
+      Token with admin on the repo, to create and delete the runner. A classic PAT with "repo",
+      or a fine-grained PAT with "Administration: read and write", "Actions: read" (janitor run
+      checks) and "Pull requests: read" (issue_comment checks); see the README. GITHUB_TOKEN
+      cannot do this.
       Needed by start. Stop uses it to delete the runner. Janitor uses it to delete leftover
       runners and to check boxes with no start time against their run; without it, janitor
       prints a warning.
