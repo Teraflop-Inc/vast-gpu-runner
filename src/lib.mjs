@@ -77,6 +77,22 @@ export function forkReason(eventName, event, repo, commentPrHead) {
     if (head.full_name !== repo) return `workflow_run from fork ${head.full_name}`;
     return null;
   }
+  if (eventName === "check_run" || eventName === "check_suite") {
+    // GitHub leaves pull_requests empty for a fork's commits, so only a listed same-repo pull
+    // request or head repository proves the commit came from here.
+    const suite = event?.check_suite || event?.check_run?.check_suite;
+    if (suite?.head_repository?.full_name) {
+      return suite.head_repository.full_name === repo ? null : `${eventName} from fork ${suite.head_repository.full_name}`;
+    }
+    const heads = (suite?.pull_requests || []).map((p) => p?.head?.repo?.url || "");
+    if (heads.length && heads.every((u) => u.toLowerCase().endsWith(`/repos/${repo}`.toLowerCase()))) return null;
+    return `${eventName} whose head repository could not be determined`;
+  }
+  if (eventName === "status") {
+    // A commit on one of this repo's branches was pushed or merged by someone with write access.
+    if (event?.branches?.length) return null;
+    return "status on a commit that is on no branch of this repository";
+  }
   if (eventName === "issue_comment" && event?.issue?.pull_request) {
     const n = event.issue.number;
     if (commentPrHead === undefined) return `issue_comment on pull request #${n} whose head repo could not be checked`;

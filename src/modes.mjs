@@ -163,19 +163,16 @@ export async function waitOnline(ctx, labels, instanceId, timeoutMs) {
 export async function stop(ctx) {
   const { vast } = ctx;
   const label = input("label");
-  let found;
+  let found = [];
   if (label) {
     found = await destroyByLabel(ctx, instanceLabelFor(ctx.repo, label), "job finished");
     await deleteRunner(ctx, label);
   } else {
-    // start failed before it set an output; sweep this run attempt's boxes.
-    const prefix = `gha:${ctx.repo}:${ctx.runId}:${ctx.runAttempt}:`;
-    found = [];
-    const labels = new Set((await vast.list()).map((i) => i.label || "").filter((l) => l.startsWith(prefix)));
-    for (const l of labels) {
-      found.push(...(await destroyByLabel(ctx, l, "no label given; sweeping this run")));
-      await deleteRunner(ctx, runnerLabelFor(l));
-    }
+    // Sweeping the run attempt's boxes would also hit other matrix jobs' live boxes. A box from a
+    // start that died before it set its label is left to its own timer and the janitor.
+    ctx.warn("stop got no label (start failed before it set one), so nothing was destroyed. start destroys its own boxes when it fails; any left over destroy themselves after max-runtime-minutes, or the janitor removes them.");
+    summary("### Vast GPU runner stop skipped\n\nNo label was given, so no box was destroyed. See the warning in the log.\n");
+    return found;
   }
   for (let i = 0; i < 12 && found.length; i++) {
     const left = (await vast.list()).filter((x) => found.some((f) => f.id === x.id));
@@ -198,10 +195,30 @@ export async function stop(ctx) {
 }
 
 /**
+ * A 404 on the run attempt means the run was deleted only when the token can see the repository:
+ * a fine-grained token also gets 404 for a repository outside its scope (janitor-scope: account).
+ */
+export async function runGone(gh, p) {
+  try {
+    const run = await gh.runAttempt(p.repo, p.runId, p.attempt);
+    return run.status === "completed" ? { gone: true, why: "start time unknown and its run attempt has completed" } : {};
+  } catch (e) {
+    if (e.status !== 404) return { warning: `GitHub did not answer about its run (${e.message})` };
+  }
+  try {
+    if (await gh.repoVisible(p.repo)) return { gone: true, why: `start time unknown and run ${p.runId} no longer exists in ${p.repo}` };
+    return { warning: `the github-token cannot see ${p.repo}, so its run could not be checked` };
+  } catch (e) {
+    return { warning: `run ${p.runId} was not found and GitHub did not answer about ${p.repo} (${e.message})` };
+  }
+}
+
+/**
  * Age rule: a box older than max-age-minutes is destroyed. Vast leaves start_date empty until a
  * box starts, and a box stuck before that never runs its self-destroy timer, so for an unknown
  * age the janitor asks GitHub about the run attempt in the label: completed means no job can
- * still need the box. If GitHub cannot say, the box is left and a warning is printed.
+ * still need the box, and so does a run that was deleted. If GitHub cannot say, the box is left
+ * and a warning is printed.
  */
 export async function janitor(ctx) {
   const { vast, gh } = ctx;
@@ -227,12 +244,9 @@ export async function janitor(ctx) {
       if (!gh || !p) {
         warnings.push(`${inst.id} ${inst.label}: start time unknown and its run could not be checked; left in place.`);
       } else {
-        try {
-          const run = await gh.runAttempt(p.repo, p.runId, p.attempt);
-          if (run.status === "completed") { destroy = true; why = "start time unknown and its run attempt has completed"; }
-        } catch (e) {
-          warnings.push(`${inst.id} ${inst.label}: start time unknown and GitHub did not answer about its run (${e.message}); left in place.`);
-        }
+        const r = await runGone(gh, p);
+        if (r.gone) { destroy = true; why = r.why; }
+        else if (r.warning) warnings.push(`${inst.id} ${inst.label}: start time unknown and ${r.warning}; left in place.`);
       }
     }
     ctx.log(`  ${inst.id} ${inst.label} ${inst.actual_status} age=${age === null ? "unknown" : (age / 60).toFixed(0) + "m"}${destroy ? ` -> destroy (${why})` : ""}`);
@@ -247,7 +261,9 @@ export async function janitor(ctx) {
     if (!destroy) liveRunnerNames.add(runnerLabelFor(inst.label));
   }
   if (gh) {
-    for (const r of await gh.runners()) {
+    let runners = [];
+    try { runners = await gh.runners(); } catch (e) { failures.push(`list runners: ${e.message}`); }
+    for (const r of runners) {
       if (!/^vast-\d+-\d+-[0-9a-f]+$/.test(r.name) || r.busy || r.status !== "offline" || liveRunnerNames.has(r.name)) continue;
       ctx.log(`  runner ${r.name} is offline with no box -> delete`);
       if (dry) continue;
@@ -257,4 +273,20 @@ export async function janitor(ctx) {
   for (const w of warnings) ctx.warn(w);
   if (warnings.length) summary(`### Vast runner janitor warnings\n\n${warnings.map((w) => `- ${w}`).join("\n")}\n`);
   if (failures.length) throw new Error(`Janitor finished with ${failures.length} failure(s): ${failures.join("; ")}`);
+}
+
+/**
+ * issue_comment payloads lack the pull request's head repo, so ask GitHub. Returns "owner/repo",
+ * null for a deleted fork, or undefined when it could not be looked up (start then refuses).
+ */
+export async function commentPrHead(gh, eventName, event, warn) {
+  if (eventName !== "issue_comment" || !event?.issue?.pull_request) return undefined;
+  if (!gh) { warn("github-token is empty, so the commented pull request's head repository could not be checked."); return undefined; }
+  try {
+    const pr = await gh.pull(event.issue.number);
+    return pr.head?.repo ? pr.head.repo.full_name : null;
+  } catch (e) {
+    warn(`Could not look up pull request #${event.issue.number}: ${e.message}`);
+    return undefined;
+  }
 }

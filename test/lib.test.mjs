@@ -53,6 +53,22 @@ test("every pull request event from a fork is refused", () => {
   assert.equal(forkReason("workflow_run", { workflow_run: { head_repository: { full_name: repo } } }, repo), null);
 });
 
+test("check_run, check_suite and status are refused unless the commit is shown to be from this repo", () => {
+  const prTo = (r) => ({ head: { repo: { url: `https://api.github.com/repos/${r}` } } });
+  for (const ev of ["check_run", "check_suite"]) {
+    const wrap = (suite) => (ev === "check_suite" ? { check_suite: suite } : { check_run: { check_suite: suite } });
+    assert.equal(forkReason(ev, wrap({ pull_requests: [prTo(repo)] }), repo), null, `${ev} on a same-repo pull request`);
+    assert.equal(forkReason(ev, wrap({ head_repository: { full_name: repo } }), repo), null, ev);
+    assert.match(forkReason(ev, wrap({ head_repository: { full_name: "mallory/kernels" } }), repo), /fork mallory\/kernels/, ev);
+    assert.match(forkReason(ev, wrap({ pull_requests: [] }), repo), /could not be determined/, `${ev} with no pull request (as for a fork)`);
+    assert.match(forkReason(ev, wrap({ pull_requests: [prTo(repo), prTo("mallory/kernels")] }), repo), /could not be determined/, ev);
+    assert.match(forkReason(ev, {}, repo), /could not be determined/, `${ev} with an unreadable payload`);
+  }
+  assert.equal(forkReason("status", { branches: [{ name: "main" }] }, repo), null);
+  assert.match(forkReason("status", { branches: [] }, repo), /no branch of this repository/);
+  assert.match(forkReason("status", {}, repo), /no branch of this repository/);
+});
+
 test("issue_comment on a pull request is checked against the looked-up head repo", () => {
   const onPr = { issue: { number: 7, pull_request: { url: "x" } } };
   assert.equal(forkReason("issue_comment", onPr, repo, repo), null);

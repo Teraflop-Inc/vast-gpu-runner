@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { start, stop, janitor, waitOnline } from "../src/modes.mjs";
+import { start, stop, janitor, waitOnline, commentPrHead } from "../src/modes.mjs";
 
 const repo = "acme/kernels";
 const dir = mkdtempSync(join(tmpdir(), "vgr-test-"));
@@ -54,11 +54,14 @@ function fakeGh(runners = []) {
     async deleteRunner(id) { g.deleted.push(id); g.runnerList = g.runnerList.filter((r) => r.id !== id); },
     async jitConfig(name, labels) { g.jit.push({ name, labels }); return { encoded_jit_config: "jit-secret" }; },
     async latestRunnerUrl() { return { version: "v2.0.0", url: "https://example.com/r.tar.gz", size: 1000 }; },
+    visibleRepos: new Set([repo]),
     async runAttempt(fullRepo, runId, attempt) {
       const r = g.runAttempts[`${fullRepo}:${runId}:${attempt}`];
+      if (r instanceof Error) throw r;
       if (!r) throw httpError(404);
       return r;
     },
+    async repoVisible(fullRepo) { return g.visibleRepos.has(fullRepo); },
   };
   return g;
 }
@@ -80,21 +83,36 @@ function ctxFor(vast, gh, extra = {}) {
 
 const offer = (id, machine) => ({ id, machine_id: machine, num_gpus: 1, gpu_name: "RTX 3090", gpu_ram: 24576, dph_total: 0.17, geolocation: "California, US", reliability: 0.99, driver_version: "580" });
 
-test("stop with no label sweeps only this run attempt's boxes and deletes their runners", async () => {
+test("stop with no label destroys nothing and warns, so another matrix job's box survives", async () => {
   withInputs({});
   const vast = fakeVast([
     { id: 1, label: `gha:${repo}:555:1:aaaaaa`, gpu_name: "RTX 3090", dph_total: 0.2, start_date: 1_800_000_000 - 600 },
-    { id: 2, label: `gha:${repo}:555:2:bbbbbb`, gpu_name: "RTX 3090", dph_total: 0.2, start_date: 1_800_000_000 - 600 },
-    { id: 3, label: `gha:${repo}:556:1:cccccc`, gpu_name: "RTX 3090", dph_total: 0.2, start_date: 1_800_000_000 - 600 },
-    { id: 4, label: "my-notebook", gpu_name: "H100", dph_total: 2 },
+    { id: 2, label: `gha:${repo}:555:1:bbbbbb`, gpu_name: "RTX 3090", dph_total: 0.2, start_date: 1_800_000_000 - 600 },
   ]);
-  const gh = fakeGh([{ id: 10, name: "vast-555-1-aaaaaa", status: "offline", busy: false }, { id: 11, name: "vast-556-1-cccccc", status: "online", busy: true }]);
+  const gh = fakeGh([{ id: 10, name: "vast-555-1-aaaaaa", status: "online", busy: true }]);
   const ctx = ctxFor(vast, gh);
   const found = await stop(ctx);
-  assert.deepEqual(vast.destroyed, [1], "only run 555 attempt 1 is swept");
-  assert.deepEqual(found.map((f) => f.id), [1]);
-  assert.deepEqual(gh.deleted, [10], "its runner is deleted, others are kept");
-  assert.ok(ctx.logs.some((l) => l.startsWith("Verified: 1 gone")), "destroy is verified");
+  assert.deepEqual(found, []);
+  assert.deepEqual(vast.destroyed, []);
+  assert.deepEqual(gh.deleted, []);
+  assert.ok(ctx.warnings.some((w) => /no label .*nothing was destroyed/.test(w)));
+  assert.match(readFileSync(process.env.GITHUB_STEP_SUMMARY, "utf8"), /stop skipped/);
+});
+
+test("stop with a label destroys only its own box in a matrix run attempt", async () => {
+  withInputs({ label: "vast-555-1-aaaaaa" });
+  const vast = fakeVast([
+    { id: 1, label: `gha:${repo}:555:1:aaaaaa`, gpu_name: "RTX 3090", dph_total: 0.2, start_date: 1_800_000_000 - 600 },
+    { id: 2, label: `gha:${repo}:555:1:bbbbbb`, gpu_name: "RTX 3090", dph_total: 0.2, start_date: 1_800_000_000 - 600 },
+  ]);
+  const gh = fakeGh([
+    { id: 10, name: "vast-555-1-aaaaaa", status: "offline", busy: false },
+    { id: 11, name: "vast-555-1-bbbbbb", status: "online", busy: true },
+  ]);
+  const ctx = ctxFor(vast, gh);
+  await stop(ctx);
+  assert.deepEqual(vast.destroyed, [1], "the sibling job's box 2 is kept");
+  assert.deepEqual(gh.deleted, [10]);
   assert.match(readFileSync(process.env.GITHUB_STEP_SUMMARY, "utf8"), /Estimated rental .*\$0\.0333/);
 });
 
@@ -137,21 +155,41 @@ test("janitor keeps going past a box that is already gone and fails at the end o
   assert.deepEqual(gh.deleted, [20], "the young box keeps its runner");
 });
 
-test("janitor destroys a box with no start time only when its run attempt has completed", async () => {
-  withInputs({});
+test("janitor destroys a box with no start time only when its run attempt has completed or was deleted", async () => {
+  withInputs({ "janitor-scope": "account" });
   const vast = fakeVast([
     { id: 1, label: `gha:${repo}:1:1:aaaaaa`, start_date: null },
     { id: 2, label: `gha:${repo}:2:1:bbbbbb`, start_date: null },
     { id: 3, label: `gha:${repo}:3:1:cccccc`, start_date: null },
+    { id: 4, label: "gha:other/private:4:1:dddddd", start_date: null },
+    { id: 5, label: `gha:${repo}:5:1:eeeeee`, start_date: null },
   ]);
   const gh = fakeGh();
   gh.runAttempts[`${repo}:1:1`] = { status: "completed" };
   gh.runAttempts[`${repo}:2:1`] = { status: "in_progress" };
+  gh.runAttempts[`${repo}:5:1`] = httpError(403);
   const ctx = ctxFor(vast, gh);
   await janitor(ctx);
-  assert.deepEqual(vast.destroyed, [1]);
-  assert.equal(ctx.warnings.length, 1, "run 3 is unknown to GitHub, so it is left with a warning");
-  assert.match(ctx.warnings[0], /^3 /);
+  assert.deepEqual(vast.destroyed, [1, 3], "run 3 is gone from a repo the token can see, so its box goes");
+  assert.ok(ctx.logs.some((l) => /3 .*run 3 no longer exists/.test(l)));
+  assert.equal(ctx.warnings.length, 2);
+  assert.match(ctx.warnings[0], /^4 .*cannot see other\/private/, "a 404 from a repo outside the token's reach is not proof");
+  assert.match(ctx.warnings[1], /^5 .*did not answer .*HTTP 403/);
+});
+
+test("janitor reports a failed runner list, still prints its warnings, and fails at the end", async () => {
+  withInputs({});
+  const old = 1_800_000_000 - 7 * 3600;
+  const vast = fakeVast([
+    { id: 1, label: `gha:${repo}:1:1:aaaaaa`, start_date: old },
+    { id: 2, label: "gha:acme/kernels:x", start_date: null },
+  ]);
+  const gh = fakeGh();
+  gh.runners = async () => { throw httpError(502, { message: "github list runners: HTTP 502" }); };
+  const ctx = ctxFor(vast, gh);
+  await assert.rejects(janitor(ctx), /1 failure\(s\): list runners: github list runners: HTTP 502/);
+  assert.deepEqual(vast.destroyed, [1], "boxes are still destroyed");
+  assert.equal(ctx.warnings.length, 1, "the warning about the unparseable label is printed before the failure");
 });
 
 test("janitor without a GitHub token warns instead of passing quietly", async () => {
@@ -282,4 +320,24 @@ test("an unsure create that left no box moves on to the next offer", async () =>
   await start(ctx);
   assert.deepEqual(vast.created.map((c) => c.offerId), [100, 101]);
   assert.match(readFileSync(process.env.GITHUB_OUTPUT, "utf8"), /instance-id=901/);
+});
+
+test("commentPrHead returns the head repo, null for a deleted fork, and undefined with a warning when it cannot tell", async () => {
+  const ev = { issue: { number: 7, pull_request: { url: "x" } } };
+  const warned = [];
+  const warn = (m) => warned.push(m);
+  const gh = (pull) => ({ pull });
+  assert.equal(await commentPrHead(gh(async () => ({ head: { repo: { full_name: "mallory/kernels" } } })), "issue_comment", ev, warn), "mallory/kernels");
+  assert.equal(await commentPrHead(gh(async () => ({ head: { repo: null } })), "issue_comment", ev, warn), null);
+  assert.equal(warned.length, 0);
+  const denied = 'github pull 7: HTTP 403 {}. The github-token likely lacks "Pull requests: read".';
+  assert.equal(await commentPrHead(gh(async () => { throw httpError(403, { message: denied }); }), "issue_comment", ev, warn), undefined);
+  assert.match(warned.at(-1), /Pull requests: read/);
+  assert.equal(await commentPrHead(null, "issue_comment", ev, warn), undefined);
+  assert.match(warned.at(-1), /github-token is empty/);
+  let called = false;
+  const spy = gh(async () => { called = true; return {}; });
+  assert.equal(await commentPrHead(spy, "issue_comment", { issue: { number: 8 } }, warn), undefined, "a plain issue is not looked up");
+  assert.equal(await commentPrHead(spy, "push", ev, warn), undefined);
+  assert.equal(called, false);
 });
