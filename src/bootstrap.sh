@@ -1,9 +1,12 @@
 #!/bin/bash
 # vast-gpu-runner bootstrap. Runs once as the instance's onstart script.
-# src/main.mjs fills the double-underscore placeholders before upload.
+# src/modes.mjs fills the double-underscore placeholders before upload.
 [ -z "${CONTAINER_API_KEY:-}" ] && [ -f /etc/environment ] && set -a && . /etc/environment && set +a
 export VGR_KEY="${CONTAINER_API_KEY:-}" VGR_ID="${CONTAINER_ID:-}" VGR_JIT="${GHA_JITCONFIG:-}"
 unset GHA_JITCONFIG
+# Only keeps the config out of shells that source /etc/environment. It does not hide it from a
+# root job: see the README's Security section for where it can still be read.
+[ -f /etc/environment ] && sed -i '/^GHA_JITCONFIG=/d' /etc/environment
 
 vgr_main() {
   set -u
@@ -60,8 +63,11 @@ vgr_main() {
   nvidia-smi -L || log "WARNING: nvidia-smi failed"
 
   log "starting runner"
-  local jit="$VGR_JIT"
-  RUNNER_ALLOW_RUNASROOT=1 env -u VGR_JIT -u VGR_KEY -u CONTAINER_API_KEY ./run.sh --jitconfig "$jit"
+  # Through ACTIONS_RUNNER_INPUT_JITCONFIG, not --jitconfig, so it is not in ps output. It is still
+  # in /proc/<pid>/environ of run.sh, and the runner writes it decoded to .runner, .credentials
+  # and .credentials_rsaparams in this directory, all readable by a root job.
+  ACTIONS_RUNNER_INPUT_JITCONFIG="$VGR_JIT" RUNNER_ALLOW_RUNASROOT=1 \
+    env -u VGR_JIT -u VGR_KEY -u CONTAINER_API_KEY ./run.sh
   log "runner exited with $?"
   self_destroy "runner finished"
 }

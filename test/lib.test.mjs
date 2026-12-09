@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { gunzipSync } from "node:zlib";
 import {
-  offerQuery, countryOf, forkReason, newLabels, instanceLabelFor, runnerLabelFor,
+  offerQuery, countryOf, forkReason, newLabels, instanceLabelFor, runnerLabelFor, parseInstanceLabel,
   packOnstart, renderBootstrap,
 } from "../src/lib.mjs";
 
@@ -35,10 +35,47 @@ test("fork pull requests are detected, same-repo ones are not", () => {
   const fork = { pull_request: { head: { repo: { full_name: "mallory/kernels" } } } };
   assert.equal(forkReason("pull_request", same, repo), null);
   assert.match(forkReason("pull_request_target", fork, repo), /mallory\/kernels/);
-  assert.match(forkReason("pull_request", { pull_request: { head: {} } }, repo), /deleted fork/);
+  assert.match(forkReason("pull_request", { pull_request: { head: {} } }, repo), /deleted or unknown fork/);
   assert.match(forkReason("workflow_run", { workflow_run: { head_repository: { full_name: "mallory/kernels" } } }, repo), /fork/);
   assert.equal(forkReason("push", {}, repo), null);
   assert.equal(forkReason("workflow_dispatch", { inputs: {} }, repo), null);
+});
+
+test("every pull request event from a fork is refused", () => {
+  const fork = { pull_request: { head: { repo: { full_name: "mallory/kernels" } } } };
+  const same = { pull_request: { head: { repo: { full_name: repo } } } };
+  for (const ev of ["pull_request", "pull_request_target", "pull_request_review", "pull_request_review_comment"]) {
+    assert.match(forkReason(ev, fork, repo), /mallory\/kernels/, ev);
+    assert.equal(forkReason(ev, same, repo), null, ev);
+    assert.match(forkReason(ev, {}, repo), /unknown fork/, `${ev} with an unreadable payload`);
+  }
+  assert.match(forkReason("workflow_run", { workflow_run: { head_repository: null } }, repo), /deleted or unknown fork/);
+  assert.equal(forkReason("workflow_run", { workflow_run: { head_repository: { full_name: repo } } }, repo), null);
+});
+
+test("check_run, check_suite and status are refused unless the commit is shown to be from this repo", () => {
+  const prTo = (r) => ({ head: { repo: { url: `https://api.github.com/repos/${r}` } } });
+  for (const ev of ["check_run", "check_suite"]) {
+    const wrap = (suite) => (ev === "check_suite" ? { check_suite: suite } : { check_run: { check_suite: suite } });
+    assert.equal(forkReason(ev, wrap({ pull_requests: [prTo(repo)] }), repo), null, `${ev} on a same-repo pull request`);
+    assert.equal(forkReason(ev, wrap({ head_repository: { full_name: repo } }), repo), null, ev);
+    assert.match(forkReason(ev, wrap({ head_repository: { full_name: "mallory/kernels" } }), repo), /fork mallory\/kernels/, ev);
+    assert.match(forkReason(ev, wrap({ pull_requests: [] }), repo), /could not be determined/, `${ev} with no pull request (as for a fork)`);
+    assert.match(forkReason(ev, wrap({ pull_requests: [prTo(repo), prTo("mallory/kernels")] }), repo), /could not be determined/, ev);
+    assert.match(forkReason(ev, {}, repo), /could not be determined/, `${ev} with an unreadable payload`);
+  }
+  assert.equal(forkReason("status", { branches: [{ name: "main" }] }, repo), null);
+  assert.match(forkReason("status", { branches: [] }, repo), /no branch of this repository/);
+  assert.match(forkReason("status", {}, repo), /no branch of this repository/);
+});
+
+test("issue_comment on a pull request is checked against the looked-up head repo", () => {
+  const onPr = { issue: { number: 7, pull_request: { url: "x" } } };
+  assert.equal(forkReason("issue_comment", onPr, repo, repo), null);
+  assert.match(forkReason("issue_comment", onPr, repo, "mallory/kernels"), /#7 from fork mallory\/kernels/);
+  assert.match(forkReason("issue_comment", onPr, repo, null), /deleted fork/);
+  assert.match(forkReason("issue_comment", onPr, repo, undefined), /could not be checked/);
+  assert.equal(forkReason("issue_comment", { issue: { number: 8 } }, repo), null, "a comment on an issue runs no fork code");
 });
 
 test("runner and instance labels round-trip", () => {
@@ -49,6 +86,8 @@ test("runner and instance labels round-trip", () => {
   assert.equal(runnerLabelFor(l.instance), l.runner);
   assert.throws(() => instanceLabelFor(repo, "ubuntu-latest"));
   assert.equal(runnerLabelFor("my-notebook"), null);
+  assert.deepEqual(parseInstanceLabel(l.instance), { repo, runId: "123456", attempt: "2", rand: l.runner.split("-")[3] });
+  assert.equal(parseInstanceLabel(null), null);
 });
 
 test("bootstrap renders, fits Vast's onstart limit, and is valid bash", () => {
