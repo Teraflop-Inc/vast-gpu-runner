@@ -1,14 +1,27 @@
 const VAST = "https://console.vast.ai";
 const GH = process.env.GITHUB_API_URL || "https://api.github.com";
 
-async function call(url, opts, what) {
+/**
+ * retryUnsure: false is for calls that must not be sent twice (renting a box). A timeout,
+ * network error or 5xx may still have been carried out, so it throws with err.unsure set
+ * and the caller checks what exists instead. A 429 was refused, so it is always retried.
+ */
+async function call(url, opts, what, { retryUnsure = true } = {}) {
   for (let i = 1; ; i++) {
     let res;
     try {
       res = await fetch(url, { ...opts, signal: AbortSignal.timeout(60_000) });
     } catch (e) {
-      if (i < 4) { await new Promise((r) => setTimeout(r, 2000 * i)); continue; }
-      throw new Error(`${what}: ${e.message}`);
+      if (retryUnsure && i < 4) { await new Promise((r) => setTimeout(r, 2000 * i)); continue; }
+      const err = new Error(`${what}: ${e.message}`);
+      err.unsure = true;
+      throw err;
+    }
+    if (res.status >= 500 && !retryUnsure) {
+      const err = new Error(`${what}: HTTP ${res.status}`);
+      err.status = res.status;
+      err.unsure = true;
+      throw err;
     }
     if ((res.status === 429 || res.status >= 500) && i < 4) {
       await new Promise((r) => setTimeout(r, 3000 * i));
@@ -30,7 +43,7 @@ export function vast(apiKey) {
   const h = { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" };
   return {
     searchOffers: (q) => call(`${VAST}/api/v0/bundles/`, { method: "POST", headers: h, body: JSON.stringify(q) }, "vast search offers").then((b) => b.offers || []),
-    create: (offerId, body) => call(`${VAST}/api/v0/asks/${offerId}/`, { method: "PUT", headers: h, body: JSON.stringify(body) }, "vast create instance"),
+    create: (offerId, body) => call(`${VAST}/api/v0/asks/${offerId}/`, { method: "PUT", headers: h, body: JSON.stringify(body) }, "vast create instance", { retryUnsure: false }),
     destroy: (id) => call(`${VAST}/api/v0/instances/${id}/`, { method: "DELETE", headers: h }, `vast destroy ${id}`),
     /** All instances on the account, optionally filtered server-side by exact label. */
     async list(label) {
@@ -66,6 +79,8 @@ export function github(token, repo) {
         if ((b.runners || []).length < 100) return out;
       }
     },
+    pull: (n) => call(`${GH}/repos/${repo}/pulls/${n}`, { headers: h }, `github pull ${n}`),
+    runAttempt: (fullRepo, runId, attempt) => call(`${GH}/repos/${fullRepo}/actions/runs/${runId}/attempts/${attempt}`, { headers: h }, `github run ${runId} attempt ${attempt}`),
     deleteRunner: (id) => call(`${base}/${id}`, { method: "DELETE", headers: h }, `github delete runner ${id}`),
     latestRunnerUrl: async () => {
       const b = await call(`${GH}/repos/actions/runner/releases/latest`, { headers: h }, "github runner release");

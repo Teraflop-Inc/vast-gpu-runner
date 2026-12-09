@@ -16,7 +16,9 @@ inputs:
     description: >
       Token with admin on the repo, to create and delete the runner. Fine-grained PAT with
       "Administration: write", or a classic PAT with "repo". GITHUB_TOKEN cannot do this.
-      Needed by start and stop, and by janitor to remove leftover runners.
+      Needed by start. Stop uses it to delete the runner. Janitor uses it to delete leftover
+      runners and to check boxes with no start time against their run; without it, janitor
+      prints a warning.
     required: false
   # start
   gpu-name:
@@ -51,9 +53,6 @@ inputs:
   disk-gb:
     description: Container disk, in GB.
     default: "40"
-  runner-labels:
-    description: Extra comma-separated runner labels, besides the unique one.
-    default: ""
   startup-timeout-minutes:
     description: How long one box gets to bring the runner online before the next offer is tried.
     default: "10"
@@ -74,7 +73,9 @@ inputs:
     default: ""
   # janitor
   max-age-minutes:
-    description: Janitor destroys runner boxes older than this.
+    description: >
+      Janitor destroys runner boxes older than this. A box with no start time is destroyed
+      when the run attempt in its label has completed.
     default: "240"
   janitor-scope:
     description: "repo (only this repo's boxes) or account (every gha: box on the Vast account)."

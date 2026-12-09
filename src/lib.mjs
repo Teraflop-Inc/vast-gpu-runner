@@ -54,19 +54,34 @@ export function countryOf(offer) {
   return g.includes(",") ? g.split(",").pop().trim() : g.trim();
 }
 
+const PR_EVENTS = new Set(["pull_request", "pull_request_target", "pull_request_review", "pull_request_review_comment"]);
+
 /**
- * Returns a reason string when the run comes from a fork, else null.
+ * Returns a reason string when the run may execute code from a fork, else null.
  * A fork's code would run on a box this repo pays for, with a runner registered here.
+ * issue_comment payloads do not say where the pull request's head lives, so the caller
+ * looks it up and passes commentPrHead: a "owner/repo" string, null for a deleted fork,
+ * or undefined when the lookup was not possible (treated as a fork).
  */
-export function forkReason(eventName, event, repo) {
+export function forkReason(eventName, event, repo, commentPrHead) {
   const pr = event?.pull_request;
-  if (pr && pr.head?.repo?.full_name && pr.head.repo.full_name !== repo) {
-    return `${eventName} from fork ${pr.head.repo.full_name}`;
+  if (pr || PR_EVENTS.has(eventName)) {
+    const head = pr?.head?.repo;
+    if (!head) return `${eventName} from a deleted or unknown fork`;
+    if (head.full_name !== repo) return `${eventName} from fork ${head.full_name}`;
+    return null;
   }
-  if (pr && !pr.head?.repo) return `${eventName} from a deleted fork`;
-  const wr = event?.workflow_run;
-  if (wr && wr.head_repository?.full_name && wr.head_repository.full_name !== repo) {
-    return `workflow_run from fork ${wr.head_repository.full_name}`;
+  if (eventName === "workflow_run" || event?.workflow_run) {
+    const head = event?.workflow_run?.head_repository;
+    if (!head) return "workflow_run from a deleted or unknown fork";
+    if (head.full_name !== repo) return `workflow_run from fork ${head.full_name}`;
+    return null;
+  }
+  if (eventName === "issue_comment" && event?.issue?.pull_request) {
+    const n = event.issue.number;
+    if (commentPrHead === undefined) return `issue_comment on pull request #${n} whose head repo could not be checked`;
+    if (commentPrHead === null) return `issue_comment on pull request #${n} from a deleted fork`;
+    if (commentPrHead !== repo) return `issue_comment on pull request #${n} from fork ${commentPrHead}`;
   }
   return null;
 }
@@ -93,8 +108,13 @@ export function instanceLabelFor(repo, runnerLabel) {
 }
 
 export function runnerLabelFor(instanceLabel) {
-  const m = /^gha:[^:]+:(\d+):(\d+):([0-9a-f]+)$/.exec(instanceLabel);
-  return m ? `vast-${m[1]}-${m[2]}-${m[3]}` : null;
+  const p = parseInstanceLabel(instanceLabel);
+  return p ? `vast-${p.runId}-${p.attempt}-${p.rand}` : null;
+}
+
+export function parseInstanceLabel(instanceLabel) {
+  const m = /^gha:([^:]+):(\d+):(\d+):([0-9a-f]+)$/.exec(String(instanceLabel || ""));
+  return m ? { repo: m[1], runId: m[2], attempt: m[3], rand: m[4] } : null;
 }
 
 const ONSTART_MAX = 4048;
