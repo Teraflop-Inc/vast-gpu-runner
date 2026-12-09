@@ -1,9 +1,12 @@
 #!/bin/bash
 # vast-gpu-runner bootstrap. Runs once as the instance's onstart script.
-# src/main.mjs fills the double-underscore placeholders before upload.
+# src/modes.mjs fills the double-underscore placeholders before upload.
 [ -z "${CONTAINER_API_KEY:-}" ] && [ -f /etc/environment ] && set -a && . /etc/environment && set +a
 export VGR_KEY="${CONTAINER_API_KEY:-}" VGR_ID="${CONTAINER_ID:-}" VGR_JIT="${GHA_JITCONFIG:-}"
 unset GHA_JITCONFIG
+# Keep the runner config out of files a job could read later. Vast also passes it to docker
+# as an env var, so the container's first process and the host still have it.
+[ -f /etc/environment ] && sed -i '/^GHA_JITCONFIG=/d' /etc/environment
 
 vgr_main() {
   set -u
@@ -60,8 +63,10 @@ vgr_main() {
   nvidia-smi -L || log "WARNING: nvidia-smi failed"
 
   log "starting runner"
-  local jit="$VGR_JIT"
-  RUNNER_ALLOW_RUNASROOT=1 env -u VGR_JIT -u VGR_KEY -u CONTAINER_API_KEY ./run.sh --jitconfig "$jit"
+  # Through ACTIONS_RUNNER_INPUT_JITCONFIG, not --jitconfig: argv is readable in /proc by every
+  # job step, and the listener deletes this variable from its own env before it runs a job.
+  ACTIONS_RUNNER_INPUT_JITCONFIG="$VGR_JIT" RUNNER_ALLOW_RUNASROOT=1 \
+    env -u VGR_JIT -u VGR_KEY -u CONTAINER_API_KEY ./run.sh
   log "runner exited with $?"
   self_destroy "runner finished"
 }
