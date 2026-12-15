@@ -150,3 +150,7 @@ Each box is labeled `gha:<owner>/<repo>:<run_id>:<run_attempt>:<random>`. The ru
 ## Tests
 
 `node --test` runs the unit tests (no network). `test/modes.test.mjs` runs start, stop and janitor against stubbed Vast and GitHub clients.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
