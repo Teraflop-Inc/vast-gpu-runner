@@ -89,7 +89,7 @@ export async function start(ctx) {
       if (!offers.length) throw new Error(`No Vast offer matches ${JSON.stringify(opts)} outside ${[...excluded].join(",") || "no countries"}.`);
       const offer = offers[0];
       triedMachines.add(offer.machine_id);
-      ctx.log(`Attempt ${attempt}/${attempts}: offer ${offer.id}, ${offer.num_gpus}x ${offer.gpu_name} ${Math.round(offer.gpu_ram / 1024)} GB, $${offer.dph_total.toFixed(3)}/h, ${offer.geolocation}, reliability ${offer.reliability?.toFixed?.(3)}, driver ${offer.driver_version}`);
+      ctx.log(`Attempt ${attempt}/${attempts}: offer ${offer.id}, ${offer.num_gpus}x ${offer.gpu_name} ${offer.gpu_ram} MB, $${offer.dph_total.toFixed(3)}/h, ${offer.geolocation}, reliability ${offer.reliability?.toFixed?.(3)}, driver ${offer.driver_version}`);
 
       await deleteRunner(ctx, labels.runner);
       const jit = await gh.jitConfig(labels.runner, runnerLabels);

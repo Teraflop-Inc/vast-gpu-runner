@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { gunzipSync } from "node:zlib";
 import {
-  offerQuery, countryOf, forkReason, newLabels, instanceLabelFor, runnerLabelFor, parseInstanceLabel,
+  offerQuery, vramFloorMb, countryOf, forkReason, newLabels, instanceLabelFor, runnerLabelFor, parseInstanceLabel,
   packOnstart, renderBootstrap,
 } from "../src/lib.mjs";
 
@@ -13,7 +13,7 @@ const repo = "acme/kernels";
 test("offer query converts GB to MB and only adds optional filters when set", () => {
   const base = { gpuNames: [], numGpus: "1", minVramGb: "24", minReliability: "0.98", verified: true, maxPrice: "", minInetDown: "500", diskGb: "40" };
   const q = offerQuery(base);
-  assert.deepEqual(q.gpu_ram, { gte: 24576 });
+  assert.deepEqual(q.gpu_ram, { gte: 22609 });
   assert.equal(q.gpu_name, undefined, "no gpu filter when none given");
   assert.equal(q.dph_total, undefined, "no price cap when max-price is empty");
   assert.deepEqual(q.verified, { eq: true });
@@ -21,6 +21,36 @@ test("offer query converts GB to MB and only adds optional filters when set", ()
   assert.deepEqual(q2.gpu_name, { in: ["RTX 4090"] });
   assert.deepEqual(q2.dph_total, { lte: 0.5 });
   assert.equal(q2.verified, undefined);
+});
+
+// gpu_ram values as live Vast offers report them (vastai search offers --raw, 2026-12-15).
+const sold = {
+  16: { "RTX 4060 Ti": 16380, "RTX 4080": 16376, "RTX 5080": 16303, "RTX A4000 (ECC on)": 15352, "Tesla T4": 15360 },
+  24: { "RTX 4090": 24564, "RTX 3090": 24576, "RTX PRO 4000": 24467, "L4": 23034, "A10": 23028 },
+  32: { "RTX 5090": 32607, "RTX PRO 4500": 32623, "RTX 5000Ada": 32760, "Tesla V100S": 32768 },
+  48: { "RTX A6000": 49140, "RTX 6000Ada": 49140, "L40S": 46068, "A40": 46068, "Q RTX 8000": 46080 },
+  80: { "H100 SXM": 81559, "A100 SXM4": 81920 },
+  192: { "B200": 183359 },
+};
+
+for (const [gb, cards] of Object.entries(sold)) {
+  test(`min-vram-gb ${gb} matches every card sold as ${gb} GB`, () => {
+    const floor = offerQuery({ gpuNames: [], numGpus: "1", minVramGb: gb, minReliability: "0.98", verified: true, maxPrice: "", minInetDown: "500", diskGb: "40" }).gpu_ram.gte;
+    for (const [card, mb] of Object.entries(cards)) assert.ok(mb >= floor, `${card} at ${mb} MB should match min-vram-gb ${gb} (floor ${floor})`);
+  });
+}
+
+test("min-vram-gb still shuts out the next size down", () => {
+  const smaller = [
+    [12, "RTX 2080 Ti 11 GB", 11264],
+    [16, "RTX 3060 12 GB", 12288],
+    [24, "RTX 2080 Ti 22 GB", 22528],
+    [24, "RTX 4000Ada 20 GB", 20475],
+    [32, "RTX 4090 24 GB", 24564],
+    [48, "A100 40 GB", 40960],
+    [80, "A100 64 GB", 65536],
+  ];
+  for (const [gb, card, mb] of smaller) assert.ok(mb < vramFloorMb(gb), `${card} at ${mb} MB should not match min-vram-gb ${gb}`);
 });
 
 test("country code comes from the end of geolocation", () => {

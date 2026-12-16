@@ -88,7 +88,7 @@ See [`action.yml`](action.yml) for every input and default. The main ones:
 |---|---|---|
 | `mode` | | `start`, `stop` or `janitor` |
 | `gpu-name` | any | Comma-separated Vast names, e.g. `RTX 4090,RTX 3090,L4` |
-| `min-vram-gb` | `16` | Per GPU |
+| `min-vram-gb` | `16` | Per GPU, in GB as the card is sold (24 matches RTX 4090, RTX 3090, L4) |
 | `num-gpus` | `1` | |
 | `min-reliability` | `0.98` | Vast host reliability score |
 | `verified` | `true` | Only verified hosts |
