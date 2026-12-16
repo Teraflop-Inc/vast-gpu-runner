@@ -31,10 +31,11 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * Lowest gpu_ram (MB) that counts as a card sold with `gb` GB.
  * Vast reports what the driver sees, not the box label: a 24 GB RTX 4090 is 24564, and a card
  * with ECC on loses 1/16 plus a few MB (a 24 GB L4 is 23034, a 48 GB L40S is 46068).
- * 0.93 of N GiB admits all of those and still shuts out the next size down (an 11 GB card
+ * The biggest cards sit close to that too (a 192 GB B200 is 183359, 0.933 of 192 GiB).
+ * 0.92 of N GiB admits all of those and still shuts out the next size down (an 11 GB card
  * at 11264 stays under 12, a 22 GB card at 22528 under 24).
  */
-export const vramFloorMb = (gb) => Math.floor(Number(gb) * 1024 * 0.93);
+export const vramFloorMb = (gb) => Math.floor(Number(gb) * 1024 * 0.92);
 
 /** Vast search body. REST takes gpu_ram in MB. */
 export function offerQuery(o) {

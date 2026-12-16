@@ -30,7 +30,7 @@ inputs:
     description: GPUs per box.
     default: "1"
   min-vram-gb:
-    description: Minimum VRAM per GPU, in GB as the card is sold. 24 matches a 24 GB RTX 4090 or L4, which Vast reports a little under 24 GiB.
+    description: Minimum VRAM per GPU, in GB as the card is sold. 24 matches a 24 GB RTX 4090 or L4, which Vast reports at 22.5 to 24 GiB.
     default: "16"
   min-reliability:
     description: Minimum host reliability score, 0 to 1.

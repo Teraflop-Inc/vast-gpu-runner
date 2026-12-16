@@ -13,7 +13,7 @@ const repo = "acme/kernels";
 test("offer query converts GB to MB and only adds optional filters when set", () => {
   const base = { gpuNames: [], numGpus: "1", minVramGb: "24", minReliability: "0.98", verified: true, maxPrice: "", minInetDown: "500", diskGb: "40" };
   const q = offerQuery(base);
-  assert.deepEqual(q.gpu_ram, { gte: vramFloorMb(24) });
+  assert.deepEqual(q.gpu_ram, { gte: 22609 });
   assert.equal(q.gpu_name, undefined, "no gpu filter when none given");
   assert.equal(q.dph_total, undefined, "no price cap when max-price is empty");
   assert.deepEqual(q.verified, { eq: true });
@@ -30,6 +30,7 @@ const sold = {
   32: { "RTX 5090": 32607, "RTX PRO 4500": 32623, "RTX 5000Ada": 32760, "Tesla V100S": 32768 },
   48: { "RTX A6000": 49140, "RTX 6000Ada": 49140, "L40S": 46068, "A40": 46068, "Q RTX 8000": 46080 },
   80: { "H100 SXM": 81559, "A100 SXM4": 81920 },
+  192: { "B200": 183359 },
 };
 
 for (const [gb, cards] of Object.entries(sold)) {
